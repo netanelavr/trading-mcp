@@ -1,3 +1,5 @@
+[![MseeP.ai Security Assessment Badge](https://mseep.net/pr/netanelavr-trading-mcp-badge.png)](https://mseep.ai/app/netanelavr-trading-mcp)
+
 # Trading MCP Server
 
 A comprehensive Model Context Protocol (MCP) server for stock analysis and trading insights. This server provides advanced stock screening, fundamental analysis, insider trading data, social media sentiment, and news analysis capabilities.

@@ -20,7 +20,13 @@ const FinancialHealthSchema = z.object({
     leverage: z.number().default(0.2),
     efficiency: z.number().default(0.15),
     growth: z.number().default(0.15),
-  }).default({}),
+  }).default({
+    profitability: 0.3,
+    liquidity: 0.2,
+    leverage: 0.2,
+    efficiency: 0.15,
+    growth: 0.15,
+  }),
 });
 
 export async function getFundamentalMetrics(args: unknown) {

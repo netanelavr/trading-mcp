@@ -64,20 +64,32 @@ export async function comprehensiveStockAnalysis(args: unknown) {
         .catch(error => ({ type: 'options', error: error.message }))
     );
 
-    // 4. News Analysis (if OpenAI is configured)
-    if (openai) {
-      analysisPromises.push(
-        Promise.all([
-          openai.getLatestNews(ticker, 7, 10, true),
-          openai.getMarketContext(ticker),
-        ])
-          .then(([newsAnalysis, marketContext]) => ({
+    // 4. News Analysis from real Finviz articles, summarized only when OpenAI is configured
+    analysisPromises.push(
+      finviz.getNews(ticker, 10, 7)
+        .then(async (articles) => {
+          if (openai) {
+            const [newsAnalysis, marketContext] = await Promise.all([
+              openai.summarizeNewsArticles(ticker, articles, true),
+              openai.getMarketContext(ticker, undefined, articles.map(article => article.headline)),
+            ]);
+            return { type: 'news', data: { newsAnalysis, marketContext } };
+          }
+          return {
             type: 'news',
-            data: { newsAnalysis, marketContext }
-          }))
-          .catch(error => ({ type: 'news', error: error.message }))
-      );
-    }
+            data: {
+              newsAnalysis: {
+                ticker: ticker.toUpperCase(),
+                articles,
+                overallSentiment: 'neutral',
+                keyThemes: [],
+                marketImpact: 'medium',
+              },
+            },
+          };
+        })
+        .catch(error => ({ type: 'news', error: error.message }))
+    );
 
     // 5. Reddit Sentiment Analysis (if both Reddit and OpenAI are configured)
     if (reddit && openai) {

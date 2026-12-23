@@ -1,181 +1,246 @@
 import axios from 'axios';
-import * as cheerio from 'cheerio';
 import { PutCallRatioAnalysis, PutCallRatioData } from '../types/index.js';
 
-export class BarchartAdapter {
-  private baseUrl = 'https://www.barchart.com';
+interface FinvizOptionContract {
+  type?: string;
+  exDate?: number;
+  lastVolume?: number;
+  openInterest?: number;
+}
 
-  private getHeaders() {
-    return {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.5',
-      'Accept-Encoding': 'gzip, deflate',
-      'Connection': 'keep-alive',
-      'Upgrade-Insecure-Requests': '1',
-    };
-  }
+interface FinvizOptionsPayload {
+  expiries?: string[];
+  currentExpiry?: string;
+  lastClose?: number;
+  options?: FinvizOptionContract[];
+}
+
+export class BarchartAdapter {
+  private readonly maxExpirations = 8;
 
   async getPutCallRatio(ticker: string): Promise<PutCallRatioAnalysis> {
+    const symbol = ticker.toUpperCase();
     try {
-      const url = `${this.baseUrl}/stocks/quotes/${ticker.toUpperCase()}/put-call-ratios?orderBy=expirationDate&orderDir=desc`;
-      const response = await axios.get(url, {
-        headers: this.getHeaders(),
-        timeout: 15000,
-      });
-
-      return this.parsePutCallRatioData(response.data, ticker);
-    } catch (error) {
-      throw new Error(`Failed to get put/call ratio for ${ticker}: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      return await this.getFromFinviz(symbol);
+    } catch (finvizError) {
+      try {
+        return await this.getFromYahoo(symbol);
+      } catch (yahooError) {
+        const finvizMessage = finvizError instanceof Error ? finvizError.message : 'Unknown Finviz error';
+        const yahooMessage = yahooError instanceof Error ? yahooError.message : 'Unknown Yahoo error';
+        throw new Error(`Failed to get put/call ratio for ${symbol}. Finviz: ${finvizMessage}. Yahoo: ${yahooMessage}`);
+      }
     }
   }
 
-  private parsePutCallRatioData(html: string, ticker: string): PutCallRatioAnalysis {
-    const $ = cheerio.load(html);
-    
-    const currentPrice = $('.last-price, .price, [data-ng-bind*="price"]').first().text().trim() || undefined;
-    const totals = this.extractTotals($);
-    const ratiosByDate = this.extractTableData($);
-    
-    // Use extracted totals or calculate from detailed data
-    const finalTotals = this.consolidateTotals(totals, ratiosByDate);
-    const analysis = this.analyzePutCallSentiment(finalTotals.volumeRatio, finalTotals.oiRatio, ratiosByDate);
+  private async getFromFinviz(ticker: string): Promise<PutCallRatioAnalysis> {
+    const first = await this.fetchFinvizOptions(ticker);
+    const today = new Date().toISOString().slice(0, 10);
+    const expiries = (first.expiries ?? []).filter((expiry) => expiry >= today).slice(0, this.maxExpirations);
+    if (expiries.length === 0) {
+      throw new Error('Finviz options page did not list expirations');
+    }
+
+    const ratiosByDate: PutCallRatioData[] = [];
+    for (const expiry of expiries) {
+      const payload = expiry === first.currentExpiry ? first : await this.fetchFinvizOptions(ticker, expiry);
+      const row = this.summarizeContracts(payload.options ?? [], expiry);
+      if (row) {
+        ratiosByDate.push(row);
+      }
+    }
+
+    return this.buildAnalysis(ticker, first.lastClose, ratiosByDate, 'Finviz options chain');
+  }
+
+  private async fetchFinvizOptions(ticker: string, expiry?: string): Promise<FinvizOptionsPayload> {
+    const params = new URLSearchParams({ t: ticker, ty: 'oc' });
+    if (expiry) {
+      params.set('e', expiry);
+    }
+    const url = `https://finviz.com/stock?${params}`;
+    const response = await axios.get<string>(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      timeout: 15000,
+      responseType: 'text',
+    });
+
+    const html = response.data;
+    const match = html.match(/<script id="route-init-data" type="application\/json">([\s\S]*?)<\/script>/);
+    if (!match) {
+      throw new Error('Finviz options page did not include route-init-data');
+    }
+    return JSON.parse(match[1]) as FinvizOptionsPayload;
+  }
+
+  private async getFromYahoo(ticker: string): Promise<PutCallRatioAnalysis> {
+    const session = await this.createYahooSession();
+    const first = await this.fetchYahooOptions(ticker, session);
+    const expirations = (first.expirationDates ?? []).slice(0, this.maxExpirations);
+    if (expirations.length === 0) {
+      throw new Error('Yahoo did not list option expirations');
+    }
+
+    const ratiosByDate: PutCallRatioData[] = [];
+    for (const expiration of expirations) {
+      const payload = expiration === first.expirationDates?.[0]
+        ? first
+        : await this.fetchYahooOptions(ticker, session, expiration);
+      const chain = payload.options?.[0];
+      if (!chain) continue;
+      const expiry = new Date(expiration * 1000).toISOString().slice(0, 10);
+      const row = this.summarizeYahooChain(chain.puts ?? [], chain.calls ?? [], expiry);
+      if (row) {
+        ratiosByDate.push(row);
+      }
+    }
+
+    return this.buildAnalysis(ticker, first.quote?.regularMarketPrice, ratiosByDate, 'Yahoo Finance options chain');
+  }
+
+  private async createYahooSession(): Promise<{ cookie: string; crumb: string }> {
+    const headers = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    };
+    const cookieResponse = await axios.get('https://fc.yahoo.com', {
+      headers,
+      timeout: 15000,
+      maxRedirects: 5,
+      validateStatus: () => true,
+    });
+    const setCookie = cookieResponse.headers['set-cookie'] ?? [];
+    const cookie = setCookie.map((entry) => entry.split(';')[0]).join('; ');
+    const crumbResponse = await axios.get<string>('https://query2.finance.yahoo.com/v1/test/getcrumb', {
+      headers: { ...headers, Cookie: cookie },
+      timeout: 15000,
+      responseType: 'text',
+    });
+    const crumb = String(crumbResponse.data ?? '').trim();
+    if (!crumb) {
+      throw new Error('Yahoo did not return a crumb');
+    }
+    return { cookie, crumb };
+  }
+
+  private async fetchYahooOptions(
+    ticker: string,
+    session: { cookie: string; crumb: string },
+    expiration?: number,
+  ): Promise<{
+    expirationDates?: number[];
+    quote?: { regularMarketPrice?: number };
+    options?: Array<{ puts?: Array<{ volume?: number; openInterest?: number }>; calls?: Array<{ volume?: number; openInterest?: number }> }>;
+  }> {
+    const params = new URLSearchParams({ crumb: session.crumb });
+    if (expiration) {
+      params.set('date', String(expiration));
+    }
+    const response = await axios.get(`https://query2.finance.yahoo.com/v7/finance/options/${encodeURIComponent(ticker)}?${params}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Cookie: session.cookie,
+      },
+      timeout: 15000,
+    });
+    const result = response.data?.optionChain?.result?.[0];
+    if (!result) {
+      throw new Error('Yahoo options response was empty');
+    }
+    return result;
+  }
+
+  private summarizeContracts(contracts: FinvizOptionContract[], expiry: string): PutCallRatioData | null {
+    let putVolume = 0;
+    let callVolume = 0;
+    let putOpenInterest = 0;
+    let callOpenInterest = 0;
+
+    for (const contract of contracts) {
+      const volume = Number(contract.lastVolume) || 0;
+      const openInterest = Number(contract.openInterest) || 0;
+      if (contract.type === 'put') {
+        putVolume += volume;
+        putOpenInterest += openInterest;
+      } else if (contract.type === 'call') {
+        callVolume += volume;
+        callOpenInterest += openInterest;
+      }
+    }
+
+    if (putVolume === 0 && callVolume === 0 && putOpenInterest === 0 && callOpenInterest === 0) {
+      return null;
+    }
 
     return {
-      ticker: ticker.toUpperCase(),
-      currentPrice,
-      overallPutCallVolumeRatio: finalTotals.volumeRatio,
-      overallPutCallOIRatio: finalTotals.oiRatio,
-      totalPutVolume: finalTotals.putVolume,
-      totalCallVolume: finalTotals.callVolume,
-      totalPutOI: finalTotals.putOI,
-      totalCallOI: finalTotals.callOI,
+      expirationDate: expiry,
+      putVolume,
+      callVolume,
+      putCallVolumeRatio: callVolume > 0 ? putVolume / callVolume : 0,
+      putOpenInterest,
+      callOpenInterest,
+      putCallOIRatio: callOpenInterest > 0 ? putOpenInterest / callOpenInterest : 0,
+      totalVolume: putVolume + callVolume,
+      totalOpenInterest: putOpenInterest + callOpenInterest,
+    };
+  }
+
+  private summarizeYahooChain(
+    puts: Array<{ volume?: number; openInterest?: number }>,
+    calls: Array<{ volume?: number; openInterest?: number }>,
+    expiry: string,
+  ): PutCallRatioData | null {
+    const sum = (rows: Array<{ volume?: number; openInterest?: number }>, key: 'volume' | 'openInterest') =>
+      rows.reduce((total, row) => total + (Number(row[key]) || 0), 0);
+
+    return this.summarizeContracts(
+      [
+        ...puts.map((row) => ({ type: 'put', lastVolume: row.volume, openInterest: row.openInterest })),
+        ...calls.map((row) => ({ type: 'call', lastVolume: row.volume, openInterest: row.openInterest })),
+      ],
+      expiry,
+    );
+  }
+
+  private buildAnalysis(
+    ticker: string,
+    currentPrice: number | undefined,
+    ratiosByDate: PutCallRatioData[],
+    source: string,
+  ): PutCallRatioAnalysis {
+    const totals = ratiosByDate.reduce(
+      (acc, row) => ({
+        putVolume: acc.putVolume + row.putVolume,
+        callVolume: acc.callVolume + row.callVolume,
+        putOI: acc.putOI + row.putOpenInterest,
+        callOI: acc.callOI + row.callOpenInterest,
+      }),
+      { putVolume: 0, callVolume: 0, putOI: 0, callOI: 0 },
+    );
+
+    const volumeRatio = totals.callVolume > 0 ? totals.putVolume / totals.callVolume : 0;
+    const oiRatio = totals.callOI > 0 ? totals.putOI / totals.callOI : 0;
+    const analysis = this.analyzePutCallSentiment(volumeRatio, oiRatio, ratiosByDate);
+    analysis.keyInsights.unshift(`Put/call figures were calculated from the ${source}`);
+
+    const hasData = totals.putVolume > 0 || totals.callVolume > 0 || totals.putOI > 0 || totals.callOI > 0;
+    return {
+      ticker,
+      currentPrice: currentPrice == null ? undefined : String(currentPrice),
+      overallPutCallVolumeRatio: volumeRatio,
+      overallPutCallOIRatio: oiRatio,
+      totalPutVolume: totals.putVolume,
+      totalCallVolume: totals.callVolume,
+      totalPutOI: totals.putOI,
+      totalCallOI: totals.callOI,
       ratiosByDate,
       analysis,
-      validationResult: this.validateData(finalTotals),
+      validationResult: hasData
+        ? { isValid: true, warnings: [] }
+        : { isValid: false, warnings: ['No put/call data found'] },
     };
-  }
-
-  private extractTotals($: cheerio.CheerioAPI) {
-    const totals = { putVolume: 0, callVolume: 0, putOI: 0, callOI: 0, volumeRatio: 0, oiRatio: 0 };
-    
-    // Try structured data first
-    $('.bc-futures-options-quotes-totals .bc-futures-options-quotes-totals__data-row').each((_, row) => {
-      const $row = $(row);
-      const text = $row.text().trim();
-      const value = this.parseNumber($row.find('strong').text().trim());
-      
-      if (text.includes('Put Volume Total')) totals.putVolume = value;
-      else if (text.includes('Call Volume Total')) totals.callVolume = value;
-      else if (text.includes('Put/Call Volume Ratio')) totals.volumeRatio = value;
-      else if (text.includes('Put Open Interest Total')) totals.putOI = value;
-      else if (text.includes('Call Open Interest Total')) totals.callOI = value;
-      else if (text.includes('Put/Call Open Interest Ratio')) totals.oiRatio = value;
-    });
-
-    // Fallback to regex parsing if structured data not found
-    if (totals.putVolume === 0 && totals.callVolume === 0) {
-      const pageText = $.text();
-      const patterns = {
-        putVolume: /Put Volume Total[:\s]+([0-9,]+)/i,
-        callVolume: /Call Volume Total[:\s]+([0-9,]+)/i,
-        volumeRatio: /Put\/Call Volume Ratio[:\s]+([0-9.]+)/i,
-        putOI: /Put Open Interest Total[:\s]+([0-9,]+)/i,
-        callOI: /Call Open Interest Total[:\s]+([0-9,]+)/i,
-        oiRatio: /Put\/Call Open Interest Ratio[:\s]+([0-9.]+)/i,
-      };
-
-      Object.entries(patterns).forEach(([key, pattern]) => {
-        const match = pageText.match(pattern);
-        if (match) totals[key as keyof typeof totals] = this.parseNumber(match[1]);
-      });
-    }
-
-    return totals;
-  }
-
-  private extractTableData($: cheerio.CheerioAPI): PutCallRatioData[] {
-    const ratiosByDate: PutCallRatioData[] = [];
-    
-    // Find the most relevant table
-    let tableRows = $('table').filter((i, table) => {
-      const tableText = $(table).text().toLowerCase();
-      return tableText.includes('put/call') || tableText.includes('expiration') || tableText.includes('ratio');
-    }).first().find('tbody tr');
-
-    if (tableRows.length === 0) {
-      tableRows = $('table tbody tr');
-    }
-
-    tableRows.each((_, row) => {
-      const cells = $(row).find('td, th').map((i, cell) => $(cell).text().trim()).get();
-      
-      if (cells.length >= 6) {
-        const [dateCell, putVolCell, callVolCell, volRatioCell, putOICell, callOICell, oiRatioCell] = cells;
-        
-        // Check if first cell looks like a date
-        if (/\d{1,2}\/\d{1,2}\/\d{4}|\d{4}-\d{2}-\d{2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/i.test(dateCell)) {
-          const putVolume = this.parseNumber(putVolCell);
-          const callVolume = this.parseNumber(callVolCell);
-          const putOI = this.parseNumber(putOICell);
-          const callOI = this.parseNumber(callOICell);
-          
-          if (putVolume > 0 || callVolume > 0) {
-            ratiosByDate.push({
-              expirationDate: dateCell,
-              putVolume,
-              callVolume,
-              putCallVolumeRatio: this.parseNumber(volRatioCell) || (callVolume > 0 ? putVolume / callVolume : 0),
-              putOpenInterest: putOI,
-              callOpenInterest: callOI,
-              putCallOIRatio: this.parseNumber(oiRatioCell || '') || (callOI > 0 ? putOI / callOI : 0),
-              totalVolume: putVolume + callVolume,
-              totalOpenInterest: putOI + callOI,
-            });
-          }
-        }
-      }
-    });
-
-    return ratiosByDate;
-  }
-
-  private consolidateTotals(extracted: any, ratiosByDate: PutCallRatioData[]) {
-    const summed = ratiosByDate.reduce((acc, data) => ({
-      putVolume: acc.putVolume + data.putVolume,
-      callVolume: acc.callVolume + data.callVolume,
-      putOI: acc.putOI + data.putOpenInterest,
-      callOI: acc.callOI + data.callOpenInterest,
-    }), { putVolume: 0, callVolume: 0, putOI: 0, callOI: 0 });
-
-    const totals = {
-      putVolume: extracted.putVolume || summed.putVolume,
-      callVolume: extracted.callVolume || summed.callVolume,
-      putOI: extracted.putOI || summed.putOI,
-      callOI: extracted.callOI || summed.callOI,
-      volumeRatio: 0,
-      oiRatio: 0,
-    };
-
-    totals.volumeRatio = extracted.volumeRatio || (totals.callVolume > 0 ? totals.putVolume / totals.callVolume : 0);
-    totals.oiRatio = extracted.oiRatio || (totals.callOI > 0 ? totals.putOI / totals.callOI : 0);
-
-    // Create summary entry if no detailed data but have totals
-    if (ratiosByDate.length === 0 && (totals.putVolume > 0 || totals.callVolume > 0)) {
-      ratiosByDate.push({
-        expirationDate: 'Overall',
-        putVolume: totals.putVolume,
-        callVolume: totals.callVolume,
-        putCallVolumeRatio: totals.volumeRatio,
-        putOpenInterest: totals.putOI,
-        callOpenInterest: totals.callOI,
-        putCallOIRatio: totals.oiRatio,
-        totalVolume: totals.putVolume + totals.callVolume,
-        totalOpenInterest: totals.putOI + totals.callOI,
-      });
-    }
-
-    return totals;
   }
 
   private analyzePutCallSentiment(volumeRatio: number, oiRatio: number, ratiosByDate: PutCallRatioData[]) {
@@ -183,7 +248,6 @@ export class BarchartAdapter {
     const keyInsights: string[] = [];
     let interpretation = '';
 
-    // Analyze volume ratio
     if (volumeRatio > 1.2) {
       sentiment = 'bearish';
       interpretation = 'High put/call volume ratio suggests bearish sentiment';
@@ -197,45 +261,20 @@ export class BarchartAdapter {
       keyInsights.push(`Put/call volume ratio of ${volumeRatio.toFixed(2)} suggests neutral sentiment`);
     }
 
-    // Analyze OI ratio
     if (oiRatio > 1.5) {
       keyInsights.push(`High put/call OI ratio of ${oiRatio.toFixed(2)} suggests hedging activity`);
     } else if (oiRatio > 0 && oiRatio < 0.5) {
       keyInsights.push(`Low put/call OI ratio of ${oiRatio.toFixed(2)} suggests bullish positioning`);
     }
 
-    // Analyze trends across expiration dates
     if (ratiosByDate.length >= 3) {
-      const recentRatios = ratiosByDate.slice(0, 3).map(d => d.putCallVolumeRatio);
+      const recentRatios = ratiosByDate.slice(0, 3).map((row) => row.putCallVolumeRatio);
       const isIncreasing = recentRatios.every((ratio, i) => i === 0 || ratio >= recentRatios[i - 1]);
       const isDecreasing = recentRatios.every((ratio, i) => i === 0 || ratio <= recentRatios[i - 1]);
-
       if (isIncreasing) keyInsights.push('Put/call ratios are increasing across recent expiration dates');
       else if (isDecreasing) keyInsights.push('Put/call ratios are decreasing across recent expiration dates');
     }
 
     return { sentiment, interpretation, keyInsights };
   }
-
-  private parseNumber(value: string): number {
-    if (!value || typeof value !== 'string') return 0;
-    const cleaned = value.replace(/[^0-9.-]/g, '');
-    const parsed = parseFloat(cleaned);
-    return isNaN(parsed) ? 0 : parsed;
-  }
-
-  private validateData(totals: any): { isValid: boolean; warnings: string[] } {
-    const warnings: string[] = [];
-    const hasData = totals.putVolume > 0 || totals.callVolume > 0 || totals.putOI > 0 || totals.callOI > 0;
-    
-    if (!hasData) {
-      return { isValid: false, warnings: ['No put/call data found'] };
-    }
-
-    // Check for extreme values
-    if (totals.volumeRatio > 10) warnings.push(`Unusually high put/call volume ratio: ${totals.volumeRatio.toFixed(2)}`);
-    if (totals.oiRatio > 5) warnings.push(`Unusually high put/call OI ratio: ${totals.oiRatio.toFixed(2)}`);
-
-    return { isValid: true, warnings };
-  }
-} 
+}

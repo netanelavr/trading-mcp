@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { RedditAdapter } from '../adapters/reddit.js';
 import { OpenAIAdapter } from '../adapters/openai.js';
 import { isRedditConfigured, isOpenAIConfigured } from '../config.js';
+import { extractMentionedTickers } from '../tickerExtract.js';
 
 // Combined schema for comprehensive Reddit sentiment analysis
 const RedditSentimentSchema = z.object({
@@ -166,32 +167,8 @@ export async function getTrendingTickers(args: unknown) {
 }
 
 // Helper function to extract ticker symbols from text
-export function extractTickersFromText(text: string): string[] {
-  const tickerRegex = /\$([A-Z]{1,5})\b|\b([A-Z]{2,5})\b/g;
-  const tickers = new Set<string>();
-  let match;
-  
-  while ((match = tickerRegex.exec(text)) !== null) {
-    const ticker = (match[1] || match[2]).toUpperCase();
-    // Filter out common false positives
-    if (ticker.length >= 2 && ticker.length <= 5 && !isCommonWord(ticker)) {
-      tickers.add(ticker);
-    }
-  }
-  
-  return Array.from(tickers);
-}
-
-function isCommonWord(word: string): boolean {
-  const commonWords = [
-    'THE', 'AND', 'FOR', 'ARE', 'BUT', 'NOT', 'YOU', 'ALL', 'CAN', 'HER', 'WAS', 'ONE',
-    'OUR', 'HAD', 'SEE', 'GET', 'MAY', 'SAY', 'SHE', 'USE', 'HOW', 'NOW', 'MAN', 'NEW',
-    'WAY', 'WHO', 'BOY', 'DID', 'ITS', 'LET', 'PUT', 'END', 'WHY', 'TRY', 'GOD', 'SIX',
-    'DOG', 'EAT', 'AGO', 'SIT', 'FUN', 'BAD', 'YES', 'YET', 'ARM', 'FAR', 'OFF', 'ILL',
-    'EGG', 'ADD', 'LOT', 'BIG', 'BED', 'RUN', 'TOP', 'CAR', 'CUT', 'AGE', 'BAG', 'OWN'
-  ];
-  
-  return commonWords.includes(word);
+export function extractTickersFromText(text: string, knownTickers: Set<string> = new Set()): string[] {
+  return extractMentionedTickers(text, knownTickers);
 }
 
 // Common subreddits for stock discussions

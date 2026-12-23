@@ -1,0 +1,61 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.netanelavr/trading-mcp",
+  "title": "Trading MCP",
+  "description": "Stock screening, fundamentals, insider activity, options, news, and Reddit sentiment.",
+  "repository": {
+    "url": "https://github.com/netanelavr/trading-mcp",
+    "source": "github",
+    "id": "1000678451"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "trading-mcp",
+      "version": "1.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "OPENAI_API_KEY",
+          "description": "Optional OpenAI API key for news analysis and Reddit sentiment",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "REDDIT_CLIENT_ID",
+          "description": "Optional Reddit app client ID for social research tools",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "REDDIT_CLIENT_SECRET",
+          "description": "Optional Reddit app client secret for social research tools",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "REDDIT_USERNAME",
+          "description": "Optional Reddit username for social research tools",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "REDDIT_PASSWORD",
+          "description": "Optional Reddit password for social research tools",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

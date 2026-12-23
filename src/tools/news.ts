@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OpenAIAdapter } from '../adapters/openai.js';
+import { FinvizAdapter } from '../adapters/finviz.js';
 import { isOpenAIConfigured } from '../config.js';
 
 // Combined schema for comprehensive news and market analysis
@@ -12,42 +13,36 @@ const NewsAndMarketContextSchema = z.object({
   news_items: z.array(z.string()).optional(),
 });
 
-/**
- * Utility function to create OpenAI configuration error response
- */
-function createOpenAIConfigErrorResponse() {
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: 'OpenAI API key is not configured. Please set OPENAI_API_KEY environment variable.',
-      },
-    ],
-    isError: true,
-  };
-}
-
 export async function analyzeNewsAndMarketContext(args: unknown) {
-  if (!isOpenAIConfigured()) {
-    return createOpenAIConfigErrorResponse();
-  }
-
   try {
     const { ticker, days_back, max_articles, include_sentiment, sector, news_items } = NewsAndMarketContextSchema.parse(args);
-    
-    const openai = new OpenAIAdapter();
-    
-    // Get latest news analysis
-    const newsAnalysis = await openai.getLatestNews(ticker, days_back, max_articles, include_sentiment);
-    
-    // Get market context
-    const marketContext = await openai.getMarketContext(ticker, sector);
-    
-    // Analyze news impact if specific news items provided, otherwise use articles from news analysis
+
+    const finviz = new FinvizAdapter();
+    const articles = await finviz.getNews(ticker, max_articles, days_back);
+    const openai = isOpenAIConfigured() ? new OpenAIAdapter() : null;
+    const newsAnalysis = openai
+      ? await openai.summarizeNewsArticles(ticker, articles, include_sentiment)
+      : {
+          ticker: ticker.toUpperCase(),
+          articles,
+          overallSentiment: 'neutral' as const,
+          keyThemes: [],
+          marketImpact: 'medium' as const,
+        };
+
+    const marketContext = openai
+      ? await openai.getMarketContext(ticker, sector, newsAnalysis.articles.map(article => article.headline))
+      : {
+          sectorTrends: ['OpenAI is not configured, so market context was not model-generated'],
+          marketSentiment: 'Unavailable without OpenAI',
+          competitorAnalysis: [],
+          macroFactors: [],
+        };
+
     let impactAnalysis = null;
     const itemsToAnalyze = news_items || newsAnalysis.articles.map(article => `${article.headline}: ${article.summary}`);
-    
-    if (itemsToAnalyze.length > 0) {
+
+    if (openai && itemsToAnalyze.length > 0) {
       impactAnalysis = await openai.analyzeNewsImpact(ticker, itemsToAnalyze);
     }
     

@@ -3,7 +3,7 @@ import { FinvizAdapter } from '../adapters/finviz.js';
 
 // Schema for advanced stock filter
 const AdvancedFilterSchema = z.object({
-  filters: z.record(z.string()).default({}),
+  filters: z.record(z.string(), z.string()).default({}),
   limit: z.number().default(50),
 });
 
@@ -17,9 +17,7 @@ export async function advancedStockFilter(args: unknown) {
     const { filters, limit } = AdvancedFilterSchema.parse(args);
     
     const finviz = new FinvizAdapter();
-    const results = await finviz.advancedFilter(filters);
-    
-    const limitedResults = results.slice(0, limit);
+    const limitedResults = await finviz.advancedFilter(filters, limit);
     
     return {
       content: [

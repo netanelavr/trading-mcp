@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { RedditPost, RedditSearchResult } from '../types/index.js';
 import { config, isRedditConfigured } from '../config.js';
+import { countMentionedTickers } from '../tickerExtract.js';
+import { loadKnownTickers } from '../knownTickers.js';
 
 export class RedditAdapter {
   private accessToken?: string;
@@ -211,7 +213,7 @@ export class RedditAdapter {
       await this.ensureValidToken();
       
       const tickerMentions: { [ticker: string]: number } = {};
-      const tickerRegex = /\$([A-Z]{1,5})\b|\b([A-Z]{2,5})\b/g;
+      const knownTickers = await loadKnownTickers();
 
       for (const subreddit of subreddits) {
         try {
@@ -229,13 +231,9 @@ export class RedditAdapter {
           
           for (const post of posts) {
             const text = `${post.data.title} ${post.data.selftext || ''}`;
-            let match;
-            
-            while ((match = tickerRegex.exec(text)) !== null) {
-              const ticker = (match[1] || match[2]).toUpperCase();
-              if (ticker.length >= 2 && ticker.length <= 5) {
-                tickerMentions[ticker] = (tickerMentions[ticker] || 0) + 1;
-              }
+            const counts = countMentionedTickers(text, knownTickers);
+            for (const [ticker, mentions] of Object.entries(counts)) {
+              tickerMentions[ticker] = (tickerMentions[ticker] || 0) + mentions;
             }
           }
         } catch (error) {

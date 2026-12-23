@@ -1,6 +1,7 @@
 import axios from 'axios';
 import * as cheerio from 'cheerio';
 import { ScreeningResult, FundamentalMetrics, InsiderTransaction, InsiderActivity, NewsArticle } from '../types/index.js';
+import { articleMentionsCompany, companyAliases, easternCalendarDate, easternWallTimeToUtc } from '../newsRelevance.js';
 
 const FINVIZ_BASE = 'https://finviz.com';
 
@@ -123,17 +124,31 @@ export class FinvizAdapter {
     }
 
     const articles = this.parseNewsHtml(html, response.data?.timestamp);
+    const aliases = companyAliases(symbol, await this.getCompanyName(symbol));
     const cutoff = Date.now() - daysBack * 24 * 60 * 60 * 1000;
-    const recent = articles.filter((article) => {
+    const relevant = articles.filter((article) => {
       const published = Date.parse(article.publishedAt);
-      return Number.isNaN(published) || published >= cutoff;
+      const recentEnough = Number.isNaN(published) || published >= cutoff;
+      return recentEnough && articleMentionsCompany(article.headline, symbol, aliases, article.summary);
     });
 
-    const selected = (recent.length > 0 ? recent : articles).slice(0, maxArticles);
+    const selected = relevant.slice(0, maxArticles);
     if (selected.length === 0) {
-      throw new Error(`No recent news articles found for ${symbol}`);
+      throw new Error(`No recent news articles about ${symbol} were found`);
     }
     return selected;
+  }
+
+  private async getCompanyName(ticker: string): Promise<string | undefined> {
+    try {
+      const html = await this.fetchHtml(`${this.quoteUrl}?t=${encodeURIComponent(ticker)}`);
+      const title = html.match(/<title>([^<]+)<\/title>/i)?.[1] ?? '';
+      const match = title.match(/^[A-Z0-9.\-]+\s+-\s+(.+?)\s+Stock Price/i);
+      return match?.[1]?.trim();
+    } catch (error) {
+      console.warn(`Could not load company name for ${ticker}:`, error);
+      return undefined;
+    }
   }
 
   async advancedFilter(filters: { [key: string]: string }, limit = 50): Promise<ScreeningResult[]> {
@@ -491,10 +506,11 @@ export class FinvizAdapter {
     return transactions;
   }
 
-  private parseNewsHtml(html: string, fallbackTimestamp?: string): NewsArticle[] {
+  parseNewsHtml(html: string, fallbackTimestamp?: string): NewsArticle[] {
     const $ = cheerio.load(`<table>${html}</table>`);
     const articles: NewsArticle[] = [];
-    let lastDate = fallbackTimestamp ? new Date(fallbackTimestamp) : new Date();
+    const anchor = fallbackTimestamp ? new Date(fallbackTimestamp) : new Date();
+    let currentDate = easternCalendarDate(anchor);
 
     $('tr[data-news-row]').each((_, row) => {
       const timeText = $(row).find('td').first().text().trim();
@@ -508,8 +524,8 @@ export class FinvizAdapter {
         return;
       }
 
-      const published = this.parseNewsDate(timeText, lastDate);
-      lastDate = published;
+      const published = this.parseNewsDate(timeText, currentDate, anchor);
+      currentDate = easternCalendarDate(published);
 
       articles.push({
         headline,
@@ -523,37 +539,45 @@ export class FinvizAdapter {
     return articles;
   }
 
-  private parseNewsDate(timeText: string, previous: Date): Date {
-    const now = new Date();
+  private parseNewsDate(
+    timeText: string,
+    currentDate: { year: number; monthIndex: number; day: number },
+    anchor: Date,
+  ): Date {
     const todayTime = timeText.match(/^(\d{1,2}):(\d{2})(AM|PM)$/i);
     if (todayTime) {
-      return this.applyClock(now, todayTime[1], todayTime[2], todayTime[3]);
+      return this.easternClock(currentDate, todayTime[1], todayTime[2], todayTime[3]);
     }
 
     const todayLabeled = timeText.match(/^Today\s+(\d{1,2}):(\d{2})(AM|PM)$/i);
     if (todayLabeled) {
-      return this.applyClock(now, todayLabeled[1], todayLabeled[2], todayLabeled[3]);
+      return this.easternClock(easternCalendarDate(anchor), todayLabeled[1], todayLabeled[2], todayLabeled[3]);
     }
 
     const dated = timeText.match(/^([A-Za-z]{3})-(\d{1,2})-(\d{2})\s+(\d{1,2}):(\d{2})(AM|PM)$/i);
     if (dated) {
-      const month = this.monthIndex(dated[1]);
-      const year = 2000 + Number(dated[3]);
-      const date = new Date(Date.UTC(year, month, Number(dated[2])));
-      return this.applyClock(date, dated[4], dated[5], dated[6]);
+      return this.easternClock(
+        { year: 2000 + Number(dated[3]), monthIndex: this.monthIndex(dated[1]), day: Number(dated[2]) },
+        dated[4],
+        dated[5],
+        dated[6],
+      );
     }
 
-    return previous;
+    return easternWallTimeToUtc(currentDate.year, currentDate.monthIndex, currentDate.day, 12, 0);
   }
 
-  private applyClock(date: Date, hourText: string, minuteText: string, meridiem: string): Date {
+  private easternClock(
+    date: { year: number; monthIndex: number; day: number },
+    hourText: string,
+    minuteText: string,
+    meridiem: string,
+  ): Date {
     let hour = Number(hourText) % 12;
     if (meridiem.toUpperCase() === 'PM') {
       hour += 12;
     }
-    const next = new Date(date);
-    next.setUTCHours(hour, Number(minuteText), 0, 0);
-    return next;
+    return easternWallTimeToUtc(date.year, date.monthIndex, date.day, hour, Number(minuteText));
   }
 
   private monthIndex(month: string): number {

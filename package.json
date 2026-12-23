@@ -22,7 +22,7 @@
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build",
     "prepare": "npm run build",
-    "test": "npm run build && node scripts/smoke-stdio.mjs"
+    "test": "npm run build && node scripts/smoke-stdio.mjs && node scripts/test-extraction.mjs"
   },
   "keywords": [
     "mcp",

@@ -237,6 +237,15 @@ export function calculateInsiderSentiment(transactions: InsiderTransaction[], an
 
 function parseTransactionDate(dateStr: string): Date {
   // Handle various date formats that might come from Finviz
+  const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const finvizDate = dateStr.match(/^([A-Za-z]{3})\s+(\d{1,2})\s+'(\d{2})$/);
+  if (finvizDate) {
+    const month = monthNames.indexOf(finvizDate[1].toLowerCase());
+    if (month >= 0) {
+      return new Date(2000 + parseInt(finvizDate[3], 10), month, parseInt(finvizDate[2], 10));
+    }
+  }
+
   const formats = [
     /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/, // MM/DD/YY or MM/DD/YYYY
     /(\d{4})-(\d{1,2})-(\d{1,2})/, // YYYY-MM-DD

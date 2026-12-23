@@ -17,9 +17,7 @@ export async function advancedStockFilter(args: unknown) {
     const { filters, limit } = AdvancedFilterSchema.parse(args);
     
     const finviz = new FinvizAdapter();
-    const results = await finviz.advancedFilter(filters);
-    
-    const limitedResults = results.slice(0, limit);
+    const limitedResults = await finviz.advancedFilter(filters, limit);
     
     return {
       content: [

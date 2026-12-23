@@ -124,8 +124,7 @@ function createServer(): McpServer {
     );
   }
 
-  if (isOpenAIConfigured()) {
-    server.registerTool(
+  server.registerTool(
       'analyze_news_and_market_context',
       {
         description: 'Comprehensive news and market analysis tool that combines recent news sentiment analysis, market impact assessment, and broader sector context analysis. Use this when researching current events affecting a stock, evaluating news-driven price movements, or understanding how individual stocks fit into current market trends. Returns analyzed articles with sentiment scores, impact predictions, sector performance analysis, and macroeconomic context. Essential for making informed investment decisions based on current market conditions.',
@@ -140,7 +139,6 @@ function createServer(): McpServer {
       },
       async (args) => analyzeNewsAndMarketContext(args)
     );
-  }
 
   if (isRedditConfigured() && isOpenAIConfigured()) {
     server.registerTool(

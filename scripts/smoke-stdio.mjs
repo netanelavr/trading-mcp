@@ -17,6 +17,7 @@ const expectedWithoutKeys = [
   'analyze_insider_activity',
   'get_put_call_ratio',
   'comprehensive_stock_analysis',
+  'analyze_news_and_market_context',
 ];
 
 const client = new Client({ name: 'trading-mcp-smoke', version: '1.0.0' });
@@ -50,4 +51,16 @@ try {
   }
 } finally {
   await client.close();
+}
+
+const { FinvizAdapter } = await import('../dist/adapters/finviz.js');
+const fixture = await import('node:fs/promises').then((fs) =>
+  fs.readFile(new URL('./fixtures/finviz-screener.html', import.meta.url), 'utf8')
+);
+const parsed = new FinvizAdapter().parseScreenerPage(fixture);
+if (!parsed.results?.[0] || parsed.results[0].ticker !== 'A' || parsed.results[0].marketCap !== '51.88B') {
+  console.error('Screener SSR parser fixture failed:', parsed);
+  process.exitCode = 1;
+} else {
+  console.error('Screener SSR parser fixture passed');
 }

@@ -15,25 +15,40 @@ export class OpenAIAdapter {
     }
   }
 
-  async getLatestNews(
-    ticker: string, 
-    daysBack = 7, 
-    maxArticles = 10,
+  async summarizeNewsArticles(
+    ticker: string,
+    articles: NewsArticle[],
     includeSentiment = true
   ): Promise<NewsAnalysis> {
+    if (articles.length === 0) {
+      throw new Error(`No real news articles available to summarize for ${ticker}`);
+    }
+
     if (!this.client) {
-      throw new Error('OpenAI API key is not configured');
+      return {
+        ticker: ticker.toUpperCase(),
+        articles,
+        overallSentiment: 'neutral',
+        keyThemes: this.extractKeyThemes(articles),
+        marketImpact: this.assessMarketImpact(articles),
+      };
     }
 
     try {
-      const prompt = this.buildNewsPrompt(ticker, daysBack, maxArticles, includeSentiment);
-      
+      const prompt = `
+        Summarize ONLY the real news articles below for ${ticker}. Do not invent headlines, sources, dates, or URLs.
+        Return JSON with an "articles" array. Each item must keep the original headline, source, url, and publishedAt exactly, and add a 1-2 sentence summary${includeSentiment ? ' and sentiment (positive/negative/neutral)' : ''}.
+
+        Articles:
+        ${articles.map((article, index) => `${index + 1}. headline=${article.headline} | source=${article.source} | url=${article.url} | publishedAt=${article.publishedAt}`).join('\n')}
+      `;
+
       const response = await this.client.chat.completions.create({
         model: 'gpt-4o-mini',
         messages: [
           {
             role: 'system',
-            content: 'You are a financial news analyst. Provide accurate, well-sourced news summaries with complete URLs. Focus on market-moving events and their potential impact on stock prices.',
+            content: 'You summarize provided financial news articles. Never invent articles, sources, dates, or URLs.',
           },
           {
             role: 'user',
@@ -41,15 +56,32 @@ export class OpenAIAdapter {
           },
         ],
         max_tokens: 2000,
-        temperature: 0.3,
+        temperature: 0.2,
       });
 
       const content = response.choices[0]?.message?.content || '';
-      return this.parseNewsResponse(content, ticker);
+      return this.mergeSummaries(content, ticker, articles, includeSentiment);
     } catch (error) {
-      console.error(`Error getting news for ${ticker}:`, error);
-      throw new Error(`Failed to get news analysis: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      console.error(`Error summarizing news for ${ticker}:`, error);
+      return {
+        ticker: ticker.toUpperCase(),
+        articles,
+        overallSentiment: this.calculateOverallSentiment(articles),
+        keyThemes: this.extractKeyThemes(articles),
+        marketImpact: this.assessMarketImpact(articles),
+      };
     }
+  }
+
+  async getLatestNews(
+    ticker: string, 
+    daysBack = 7, 
+    maxArticles = 10,
+    includeSentiment = true
+  ): Promise<NewsAnalysis> {
+    const { FinvizAdapter } = await import('./finviz.js');
+    const articles = await new FinvizAdapter().getNews(ticker, maxArticles, daysBack);
+    return this.summarizeNewsArticles(ticker, articles, includeSentiment);
   }
 
   async analyzeNewsImpact(ticker: string, newsItems: string[]): Promise<{
@@ -100,7 +132,7 @@ export class OpenAIAdapter {
     }
   }
 
-  async getMarketContext(ticker: string, sector?: string): Promise<{
+  async getMarketContext(ticker: string, sector?: string, headlines: string[] = []): Promise<{
     sectorTrends: string[];
     marketSentiment: string;
     competitorAnalysis: string[];
@@ -111,8 +143,12 @@ export class OpenAIAdapter {
     }
 
     try {
+      const headlineBlock = headlines.length > 0
+        ? `Use only these real headlines as source material. Do not invent events:\n${headlines.map((headline, index) => `${index + 1}. ${headline}`).join('\n')}`
+        : 'No headlines were provided. Say that market context is limited rather than inventing events.';
       const prompt = `
-        Provide market context analysis for ${ticker}${sector ? ` in the ${sector} sector` : ''}:
+        Provide market context analysis for ${ticker}${sector ? ` in the ${sector} sector` : ''}.
+        ${headlineBlock}
         
         Include:
         1. Current sector trends affecting the stock
@@ -224,56 +260,47 @@ export class OpenAIAdapter {
     `;
   }
 
-  private parseNewsResponse(content: string, ticker: string): NewsAnalysis {
+  private mergeSummaries(
+    content: string,
+    ticker: string,
+    sourceArticles: NewsArticle[],
+    includeSentiment: boolean,
+  ): NewsAnalysis {
+    const summaries = new Map<string, { summary?: string; sentiment?: NewsArticle['sentiment'] }>();
     try {
-      // Try to extract JSON from the response
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
-        if (parsed.articles && Array.isArray(parsed.articles)) {
-          const articles: NewsArticle[] = parsed.articles.map((article: any) => ({
-            headline: article.headline || article.title || 'No headline',
-            summary: article.summary || article.description || 'No summary available',
-            source: article.source || 'Unknown source',
-            url: article.url || '#',
-            publishedAt: article.publishedAt || article.date || new Date().toISOString(),
-            sentiment: article.sentiment as 'positive' | 'negative' | 'neutral' || 'neutral',
-          }));
-
-          return {
-            ticker: ticker.toUpperCase(),
-            articles,
-            overallSentiment: this.calculateOverallSentiment(articles),
-            keyThemes: this.extractKeyThemes(articles),
-            marketImpact: this.assessMarketImpact(articles),
-          };
+        if (Array.isArray(parsed.articles)) {
+          for (const article of parsed.articles) {
+            const key = String(article.url || article.headline || '');
+            if (!key) continue;
+            summaries.set(key, {
+              summary: article.summary,
+              sentiment: article.sentiment,
+            });
+          }
         }
       }
-    } catch (error) {
-      console.warn('Failed to parse JSON response, using fallback parsing');
+    } catch {
+      console.warn('Failed to parse news summary JSON; keeping original articles');
     }
 
-    // Fallback parsing for non-JSON responses
-    return this.parseNewsResponseFallback(content, ticker);
-  }
-
-  private parseNewsResponseFallback(content: string, ticker: string): NewsAnalysis {
-    // Simple fallback parsing - create a single article from the content
-    const articles: NewsArticle[] = [{
-      headline: `Recent news summary for ${ticker}`,
-      summary: content.substring(0, 500) + (content.length > 500 ? '...' : ''),
-      source: 'AI Analysis',
-      url: '#',
-      publishedAt: new Date().toISOString(),
-      sentiment: 'neutral',
-    }];
+    const articles = sourceArticles.map((article) => {
+      const extra = summaries.get(article.url) || summaries.get(article.headline);
+      return {
+        ...article,
+        summary: extra?.summary || article.summary || article.headline,
+        sentiment: includeSentiment ? (extra?.sentiment || article.sentiment || 'neutral') : article.sentiment,
+      };
+    });
 
     return {
       ticker: ticker.toUpperCase(),
       articles,
-      overallSentiment: 'neutral',
-      keyThemes: ['General market news'],
-      marketImpact: 'medium',
+      overallSentiment: this.calculateOverallSentiment(articles),
+      keyThemes: this.extractKeyThemes(articles),
+      marketImpact: this.assessMarketImpact(articles),
     };
   }
 

@@ -48,12 +48,12 @@ Most tools work with **no API keys**. OpenAI and Reddit credentials only unlock 
 | `calculate_financial_health_score` | None |
 | `analyze_insider_activity` | None |
 | `get_put_call_ratio` | None |
-| `comprehensive_stock_analysis` | None for the core report. Adds news when `OPENAI_API_KEY` is set, and Reddit sentiment when Reddit credentials **and** `OPENAI_API_KEY` are set. |
-| `analyze_news_and_market_context` | `OPENAI_API_KEY` |
+| `comprehensive_stock_analysis` | None for the core report, including recent news headlines. Adds model summaries when `OPENAI_API_KEY` is set, and Reddit sentiment when Reddit credentials **and** `OPENAI_API_KEY` are set. |
+| `analyze_news_and_market_context` | None for real recent articles. `OPENAI_API_KEY` adds summaries, sentiment, and market context. |
 | `discover_trending_stocks` | Reddit: `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`, `REDDIT_PASSWORD` |
 | `analyze_reddit_sentiment` | Reddit credentials **and** `OPENAI_API_KEY` |
 
-Tools that need keys are registered only when those keys are present. The seven tools that need no keys are always available.
+Reddit tools are registered only when those keys are present. Screening, fundamentals, insider activity, put/call, news headlines, and comprehensive analysis work with no API keys.
 
 ## 🚀 Features
 
@@ -155,7 +155,7 @@ Searches Reddit discussions and uses AI to analyze retail investor sentiment. Re
 - `comment_limit` (number, default: 100): Maximum comments if including comments
 
 ### News Analysis Tools
-*Requires OpenAI API configuration*
+*Uses real Finviz headlines. OpenAI is optional and only summarizes those articles.*
 
 #### `analyze_news_and_market_context`
 Combines news sentiment analysis, market impact assessment, and sector context analysis. Returns analyzed articles with sentiment scores and market predictions.
@@ -202,12 +202,12 @@ npm install
 }
 ```
 
-Add the optional API credentials from the quick-start example if you want news or Reddit tools.
+Add the optional API credentials from the quick-start example if you want model-written news summaries or Reddit tools.
 
 ## 🔧 Configuration
 
 ### Optional APIs
-- **OpenAI** (`OPENAI_API_KEY`): Needed only for `analyze_news_and_market_context`, and for the news section of `comprehensive_stock_analysis`
+- **OpenAI** (`OPENAI_API_KEY`): Optional. Used to summarize real news articles and for Reddit sentiment.
 - **Reddit** (`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`, `REDDIT_PASSWORD`): Needed for `discover_trending_stocks`. Reddit sentiment (`analyze_reddit_sentiment`) also needs OpenAI.
 
 Screening, fundamentals, health score, insider activity, put/call ratio, and the core comprehensive report work without either service.
@@ -314,8 +314,8 @@ Use analyze_reddit_sentiment for "GME" to see Reddit community sentiment
 # Get trending stocks (requires Reddit)
 Use discover_trending_stocks to find stocks gaining social media momentum
 
-# Analyze news and market context (requires OpenAI)
-Use analyze_news_and_market_context for "META" to get news analysis and market context
+# Analyze news and market context
+Use analyze_news_and_market_context for "META" to get real recent headlines and, if OpenAI is configured, news analysis
 ```
 
 ## ⚠️ Disclaimer

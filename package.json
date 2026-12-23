@@ -16,7 +16,7 @@
     "env.example"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && chmod +x dist/server.js",
     "start": "node dist/server.js",
     "dev": "tsx src/server.ts",
     "clean": "rm -rf dist",

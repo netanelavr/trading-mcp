@@ -8,16 +8,22 @@ https://github.com/user-attachments/assets/71995014-7cbb-48fa-80fb-f1f6d22fc91c
 
 *See the Trading MCP Server in action - from stock screening to comprehensive analysis*
 
-## 📋 MCP Configuration
+## 🚀 Quick start with npx
 
-Add this to your MCP configuration file (typically `~/.cursor/mcp.json` or your IDE's MCP settings):
+No clone or build is required. Node.js 22 or later is enough:
+
+```bash
+npx -y trading-mcp
+```
+
+Add this to your MCP configuration file (typically `~/.cursor/mcp.json` or your IDE's MCP settings). API keys are optional; omit the `env` block to use the tools that need no credentials.
 
 ```json
 {
   "mcpServers": {
     "trading-mcp": {
-      "command": "node",
-      "args": ["/path/to/trading-mcp/dist/server.js"],
+      "command": "npx",
+      "args": ["-y", "trading-mcp"],
       "env": {
         "OPENAI_API_KEY": "sk-your-openai-api-key-here",
         "REDDIT_CLIENT_ID": "your-reddit-client-id",
@@ -30,10 +36,29 @@ Add this to your MCP configuration file (typically `~/.cursor/mcp.json` or your 
 }
 ```
 
+## 🔑 API keys
+
+Most tools work with **no API keys**. OpenAI and Reddit credentials only unlock the news and social tools.
+
+| Tool | API keys required |
+| --- | --- |
+| `screen_stocks_advanced_filters` | None |
+| `get_fundamental_stock_metrics` | None |
+| `compare_stock_valuations` | None |
+| `calculate_financial_health_score` | None |
+| `analyze_insider_activity` | None |
+| `get_put_call_ratio` | None |
+| `comprehensive_stock_analysis` | None for the core report. Adds news when `OPENAI_API_KEY` is set, and Reddit sentiment when Reddit credentials **and** `OPENAI_API_KEY` are set. |
+| `analyze_news_and_market_context` | `OPENAI_API_KEY` |
+| `discover_trending_stocks` | Reddit: `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`, `REDDIT_PASSWORD` |
+| `analyze_reddit_sentiment` | Reddit credentials **and** `OPENAI_API_KEY` |
+
+Tools that need keys are registered only when those keys are present. The seven tools that need no keys are always available.
+
 ## 🚀 Features
 
 - **📊 Stock Screening**: Technical pattern recognition and advanced multi-criteria filtering
-- **📈 Fundamental Analysis**: Comprehensive metrics, valuation comparison, and AI health scoring
+- **📈 Fundamental Analysis**: Comprehensive metrics, valuation comparison, and financial health scoring
 - **🏢 Insider Trading**: Real-time insider activity tracking and sentiment analysis
 - **📊 Options Analysis**: Put/call ratio data and options market sentiment analysis
 - **💭 Social Media Research**: Reddit integration with AI-powered sentiment analysis
@@ -41,10 +66,6 @@ Add this to your MCP configuration file (typically `~/.cursor/mcp.json` or your 
 - **🎯 Comprehensive Analysis**: All-in-one stock analysis combining multiple data sources
 
 ## 📚 Available Tools
-
-**Note:** 
-- OpenAI API key is required for news analysis and social sentiment analysis
-- Reddit credentials are required for social media research features
 
 ### Stock Screening Tools
 
@@ -149,28 +170,47 @@ Combines news sentiment analysis, market impact assessment, and sector context a
 
 ## 🛠️ Installation & Setup
 
-### Installation
+### Run with npx (recommended)
+
+```bash
+npx -y trading-mcp
+```
+
+Then point your MCP client at `npx` with args `["-y", "trading-mcp"]`, as shown in the quick start above.
+
+### Install from source
 
 1. **Clone and install dependencies:**
 ```bash
-git clone <repository-url>
+git clone https://github.com/netanelavr/trading-mcp.git
 cd trading-mcp
 npm install
 ```
 
-2. **Build the project:**
-```bash
-npm run build
+`npm install` also builds the project.
+
+2. **Configure in your MCP client** using the local build:
+
+```json
+{
+  "mcpServers": {
+    "trading-mcp": {
+      "command": "node",
+      "args": ["/path/to/trading-mcp/dist/server.js"]
+    }
+  }
+}
 ```
 
-3. **Configure in your MCP client:**
-Add the MCP configuration shown above to your MCP client settings with your API credentials.
+Add the optional API credentials from the quick-start example if you want news or Reddit tools.
 
 ## 🔧 Configuration
 
-### Required APIs
-- **OpenAI**: Required for news analysis and social sentiment analysis
-- **Reddit**: Required for social media research features
+### Optional APIs
+- **OpenAI** (`OPENAI_API_KEY`): Needed only for `analyze_news_and_market_context`, and for the news section of `comprehensive_stock_analysis`
+- **Reddit** (`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`, `REDDIT_PASSWORD`): Needed for `discover_trending_stocks`. Reddit sentiment (`analyze_reddit_sentiment`) also needs OpenAI.
+
+Screening, fundamentals, health score, insider activity, put/call ratio, and the core comprehensive report work without either service.
 
 ### Getting API Keys
 
@@ -187,6 +227,23 @@ Add the MCP configuration shown above to your MCP client settings with your API 
 4. Use a dummy redirect URI such as `http://localhost:8080`
 5. Note your `client_id` and `client_secret`
 6. Add your Reddit credentials to your MCP configuration
+
+## 📦 Publishing
+
+The npm package name `trading-mcp` is unpublished and available. After this change is on `main`, the owner can publish with:
+
+```bash
+npm install
+npm run build
+npm publish --access public
+```
+
+The official MCP Registry verifies npm ownership through the `mcpName` field in `package.json`, which must match `name` in `server.json` (`io.github.netanelavr/trading-mcp`). After the npm package is published:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
 
 ## 🏗️ Architecture
 
@@ -211,7 +268,9 @@ trading-mcp/
 │       ├── news.ts        # News analysis
 │       └── comprehensive.ts # Comprehensive analysis
 ├── dist/                  # Compiled JavaScript
+├── scripts/               # Smoke tests
 ├── package.json
+├── server.json            # MCP Registry metadata
 ├── tsconfig.json
 └── README.md
 ```
@@ -238,7 +297,7 @@ Use get_fundamental_stock_metrics for "AAPL" to see detailed financial data
 Use compare_stock_valuations for ["AAPL", "MSFT", "GOOGL"] to compare valuations
 
 # Calculate financial health score
-Use calculate_financial_health_score for "TSLA" to get AI-powered health assessment
+Use calculate_financial_health_score for "TSLA" to get a 0-100 health score
 
 # Analyze insider activity
 Use analyze_insider_activity for "NVDA" to see insider trading patterns and sentiment

@@ -3,7 +3,7 @@ import { FinvizAdapter } from '../adapters/finviz.js';
 
 // Schema for advanced stock filter
 const AdvancedFilterSchema = z.object({
-  filters: z.record(z.string()).default({}),
+  filters: z.record(z.string(), z.string()).default({}),
   limit: z.number().default(50),
 });
 
